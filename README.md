@@ -351,6 +351,19 @@ line-ending conversion for them.
   drag, only its `status:` line is rewritten.
 - **Drag & drop** — move a card to another column. Only the `status:` line in
   that one file is rewritten — nothing else is touched.
+- **Move several cards at once** — **Ctrl+click** (**⌘+click** on macOS) adds
+  or removes a card from the selection; **Shift+click** selects the run of
+  cards between the last one you picked and this one, within a column; with the
+  keyboard, focus a card and press **Ctrl/⌘+Space**. Dragging any selected card
+  carries the whole selection. Or use the bar that appears at the bottom:
+  **Move to…** picks a column (handy when it is scrolled off-screen), **Clear**
+  or **Esc** drops the selection, and a plain click on a card opens it and clears
+  the selection. Each file still gets the same one-line `status:` patch. If one
+  card cannot be written, the others still move, and the toast names the card
+  that failed and leaves it selected so you can retry. Cards with errors (other
+  than an unknown status) cannot be selected, and a filter that hides a
+  selected card drops it from the selection, so a batch move never touches a
+  card you cannot see.
 - **Editor** — click a card for a split view: structured metadata form (with a
   raw-YAML toggle) on the left, Markdown editor/preview on the right. An unsaved
   indicator shows pending changes; **Save** writes the file and closes the

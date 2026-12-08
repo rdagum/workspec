@@ -73,8 +73,17 @@ store.subscribe((state) => {
   // Rebuilding the board resets scroll; capture and restore it so opening a card
   // (or saving/moving) doesn't jump the columns back to the top.
   const scroll = captureBoardScroll();
+  // A keyboard pick (Ctrl/Cmd+Space) re-renders the board; put focus back on
+  // the same card so the user can keep picking with the keyboard.
+  const active = document.activeElement;
+  const focusedCard = active && refs.boardMount.contains(active) && active.classList.contains('card')
+    ? active.dataset.path : null;
   refs.boardMount.replaceChildren(board.render());
   restoreBoardScroll(scroll);
+  if (focusedCard) {
+    const again = [...refs.boardMount.querySelectorAll('.card')].find((c) => c.dataset.path === focusedCard);
+    if (again) again.focus({ preventScroll: true });
+  }
   // Only (re)build the editor when the open item or open/closed state changes.
   // Rebuilding on every emit would destroy the focused input mid-typing; while
   // an item stays open the editor manages its own DOM in place.
@@ -745,6 +754,8 @@ document.addEventListener('keydown', (e) => {
       closeOverlay();
     } else if (store.state.selectedPath) {
       editor.handleEscape();
+    } else if (store.state.picked.length) {
+      store.clearPicks();
     }
     return;
   }

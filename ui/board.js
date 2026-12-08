@@ -8,6 +8,9 @@
 const { isMovable } = WS;
 const { el, clear, renderRecentList, itemUsage, formatUsd, formatTokens, usageSummaryLines } = WS;
 
+// dataTransfer type for a drag that carries several cards (a JSON array of paths).
+const DRAG_TYPE = 'application/x-workspec-paths';
+
 const TYPE_CLASS = {
   EPIC: 'type-epic',
   STORY: 'type-story',
@@ -29,6 +32,8 @@ class BoardView {
     this.onForgetRecent = onForgetRecent || (() => {});
     this.onSetAutoReopen = onSetAutoReopen || (() => {});
     this.root = el('div', { class: 'board', id: 'board' });
+    // Where a Shift+click range starts: the last card picked or opened.
+    this._anchor = null;
   }
 
   render() {
@@ -49,7 +54,85 @@ class BoardView {
     for (const col of cols) {
       this.root.append(this._renderColumn(col));
     }
+    if (store.state.picked.length) this.root.append(this._selectionBar(columns));
     return this.root;
+  }
+
+  /** Every path a drag of `record` carries: the whole selection if the card is in it. */
+  _dragPaths(record) {
+    const picked = this.store.state.picked;
+    return picked.includes(record.path) ? picked.slice() : [record.path];
+  }
+
+  /** Move cards and report the outcome in one toast; a successful move clears the selection. */
+  async _move(paths, status) {
+    const { moved, unchanged, failed } = await this.store.moveItems(paths, status);
+    const label = (p) => {
+      const r = this.store.model.items.get(p);
+      return (r && r.meta && r.meta.id) || p.split('/').pop();
+    };
+    const parts = [];
+    if (moved.length === 1 && paths.length === 1) parts.push(`Moved to ${status}`);
+    else if (moved.length) parts.push(`Moved ${moved.length} item${moved.length === 1 ? '' : 's'} to ${status}`);
+    if (failed.length) {
+      parts.push(`${failed.length} failed: ` + failed.map((f) => `${label(f.path)} (${f.error.message})`).join('; '));
+    }
+    if (!moved.length && !failed.length && unchanged.length > 1) parts.push(`Already in ${status}`);
+    const patch = {};
+    if (parts.length) patch.message = (failed.length && !moved.length ? 'Move failed — ' : '') + parts.join(' · ');
+    // Done cards leave the selection; the ones that failed stay picked for a retry.
+    if (this.store.state.picked.length) {
+      const retry = new Set(failed.map((f) => f.path));
+      patch.picked = this.store.state.picked.filter((p) => retry.has(p));
+    }
+    if (Object.keys(patch).length) this.store.set(patch);
+  }
+
+  /**
+   * Shown while cards are multi-selected: the count, a "Move to" column picker
+   * (reaches columns scrolled off-screen, and works without a mouse) and Clear.
+   */
+  _selectionBar(columns) {
+    const n = this.store.state.picked.length;
+    const select = el('select', { class: 'selection-move', 'aria-label': 'Move selected items to column' }, [
+      el('option', { value: '', text: 'Move to…' }),
+      ...columns.map((c) => el('option', { value: c.name, text: c.name })),
+    ]);
+    select.addEventListener('change', () => {
+      if (select.value) this._move(this.store.state.picked.slice(), select.value);
+    });
+    const clearBtn = el('button', { class: 'btn-secondary', text: 'Clear', title: 'Clear the selection (Esc)' });
+    clearBtn.addEventListener('click', () => this.store.clearPicks());
+    return el('div', { class: 'selection-bar', role: 'toolbar', 'aria-label': 'Selected items' }, [
+      el('span', { class: 'selection-count', text: `${n} selected` }),
+      select,
+      clearBtn,
+    ]);
+  }
+
+  /** Ctrl/Cmd toggles one card; Shift adds the run of cards between the anchor and this one, within a column. */
+  _pick(record, card, { range }) {
+    if (!isMovable(record)) {
+      this.store.set({ message: `${record.meta.id || record.fileName} cannot be moved until its errors are fixed` });
+      return;
+    }
+    if (range && this._anchor && this._anchor !== record.path) {
+      const list = card.parentElement;
+      const cards = [...list.querySelectorAll('.card')];
+      const from = cards.findIndex((c) => c.dataset.path === this._anchor);
+      const to = cards.indexOf(card);
+      if (from !== -1) {
+        const [a, b] = from < to ? [from, to] : [to, from];
+        const paths = cards.slice(a, b + 1)
+          .map((c) => c.dataset.path)
+          .filter((p) => isMovable(this.store.model.items.get(p)));
+        this._anchor = record.path;
+        this.store.addPicks(paths);
+        return;
+      }
+    }
+    this._anchor = record.path;
+    this.store.togglePick(record.path);
   }
 
   _renderColumn(col) {
@@ -69,14 +152,17 @@ class BoardView {
       list.addEventListener('drop', async (e) => {
         e.preventDefault();
         list.classList.remove('drag-over');
-        const path = e.dataTransfer.getData('text/plain');
-        if (!path) return;
+        // A multi-card drag carries every path in DRAG_TYPE; text/plain holds
+        // the first one, as a single-card drag always has.
+        let paths = [];
         try {
-          const moved = await this.store.moveItem(path, col.name);
-          if (moved) this.store.set({ message: `Moved to ${col.name}` });
-        } catch (err) {
-          this.store.set({ message: `Move failed: ${err.message}` });
+          paths = JSON.parse(e.dataTransfer.getData(DRAG_TYPE) || '[]');
+        } catch (_) { /* fall back to text/plain */ }
+        if (!Array.isArray(paths) || !paths.length) {
+          const one = e.dataTransfer.getData('text/plain');
+          paths = one ? [one] : [];
         }
+        if (paths.length) await this._move(paths, col.name);
       });
     }
 
@@ -111,12 +197,14 @@ class BoardView {
     const hasErrors = record.errors && record.errors.length > 0;
 
     const selected = this.store.state.selectedPath === record.path;
+    const picked = this.store.state.picked.includes(record.path);
     const card = el('article', {
-      class: 'card' + (hasErrors ? ' card-error' : '') + (selected ? ' selected' : ''),
+      class: 'card' + (hasErrors ? ' card-error' : '') + (selected ? ' selected' : '') + (picked ? ' picked' : ''),
       dataset: { path: record.path },
       tabindex: '0',
       role: 'button',
-      title: hasErrors ? record.errors.join('\n') : 'Open',
+      'aria-pressed': picked ? 'true' : 'false',
+      title: hasErrors ? record.errors.join('\n') : 'Open (Ctrl/⌘+click or Shift+click to select several)',
     });
     // Set the IDL property (not the attribute): `draggable` is an enumerated
     // attribute, so `draggable=""` would map to "auto" and an <article> would
@@ -126,20 +214,40 @@ class BoardView {
     const movable = isMovable(record);
     card.draggable = movable;
 
-    card.addEventListener('click', () => this.onOpenItem(record.path));
+    card.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) {
+        e.preventDefault(); // no text selection on Shift+click
+        this._pick(record, card, { range: e.shiftKey });
+        return;
+      }
+      // A plain click opens the card and drops any multi-selection, as in a file manager.
+      this.store.clearPicks();
+      this._anchor = record.path;
+      this.onOpenItem(record.path);
+    });
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        this.onOpenItem(record.path);
+        // Ctrl/Cmd+Space (or +Enter) is the keyboard toggle for the selection.
+        if (e.metaKey || e.ctrlKey) this._pick(record, card, { range: false });
+        else this.onOpenItem(record.path);
       }
     });
     if (movable) {
       card.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('text/plain', record.path);
+        const paths = this._dragPaths(record);
+        e.dataTransfer.setData('text/plain', paths[0]);
+        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(paths));
         e.dataTransfer.effectAllowed = 'move';
-        card.classList.add('dragging');
+        const cards = paths.length > 1
+          ? [...this.root.querySelectorAll('.card.picked')]
+          : [card];
+        for (const c of cards) c.classList.add('dragging');
+        if (paths.length > 1) this._setDragBadge(e, paths.length);
       });
-      card.addEventListener('dragend', () => card.classList.remove('dragging'));
+      card.addEventListener('dragend', () => {
+        for (const c of this.root.querySelectorAll('.card.dragging')) c.classList.remove('dragging');
+      });
     }
 
     const del = el('button', {
@@ -226,6 +334,15 @@ class BoardView {
       card.append(el('div', { class: 'card-error-badge', text: `⚠ ${record.errors.length} error(s)` }));
     }
     return card;
+  }
+
+  /** Use an "N items" chip as the drag image, so a multi-card drag says what it carries. */
+  _setDragBadge(e, n) {
+    const badge = el('div', { class: 'drag-badge', text: `${n} items` });
+    document.body.append(badge);
+    e.dataTransfer.setDragImage(badge, 12, 12);
+    // The browser snapshots the image synchronously; the node can go next tick.
+    setTimeout(() => badge.remove(), 0);
   }
 
   /**

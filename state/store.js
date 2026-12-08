@@ -102,6 +102,7 @@ class Store {
       filters: emptyFilters(),
       sort: { field: '', direction: 'desc' }, // configured via board.yaml
       selectedPath: null, // open editor target
+      picked: [], // multi-selected card paths (Ctrl/Cmd/Shift+click), for batch moves
       contextPath: null, // open context doc
       status: 'idle', // idle | loading | ready | error
       message: '',
@@ -122,6 +123,7 @@ class Store {
 
   emit() {
     this._version++;
+    this._prunePicks(); // filters and moves emit without going through set()
     for (const fn of this._listeners) fn(this.state);
   }
 
@@ -348,6 +350,44 @@ class Store {
     }
   }
 
+  // --- Multi-selection (batch moves) ---------------------------------------
+
+  /** Add a card to the selection, or take it out if it is already in. */
+  togglePick(path) {
+    const picked = this.state.picked.includes(path)
+      ? this.state.picked.filter((p) => p !== path)
+      : [...this.state.picked, path];
+    this.set({ picked });
+  }
+
+  /** Add several cards to the selection (Shift+click range); keeps order, no duplicates. */
+  addPicks(paths) {
+    const picked = [...this.state.picked];
+    for (const p of paths) if (!picked.includes(p)) picked.push(p);
+    this.set({ picked });
+  }
+
+  clearPicks() {
+    if (this.state.picked.length) this.set({ picked: [] });
+  }
+
+  /**
+   * Keep the selection to cards that are on the board right now: a reload,
+   * a delete or a filter that hides a card drops it, so a batch move can never
+   * touch a card the user cannot see. Runs on every emit().
+   */
+  _prunePicks() {
+    const picked = this.state.picked;
+    if (!picked.length) return;
+    if (!this.model) {
+      this.state.picked = [];
+      return;
+    }
+    const visible = new Set(this.filteredItems().map((r) => r.path));
+    const kept = picked.filter((p) => visible.has(p));
+    if (kept.length !== picked.length) this.state.picked = kept;
+  }
+
   setSort(patch) {
     this.state.sort = { ...this.state.sort, ...patch };
     this.emit();
@@ -416,6 +456,32 @@ class Store {
    * (PROMPT.md §4.5). Returns false if nothing changed.
    */
   async moveItem(path, newStatus) {
+    const moved = await this._moveOne(path, newStatus);
+    if (moved) this.emit();
+    return moved;
+  }
+
+  /**
+   * Move several cards to one column, each with the same single-line
+   * `status:` patch as moveItem. One card failing (a lossy record, a write
+   * error) does not stop the rest; the board re-renders once at the end.
+   * Resolves to { moved, unchanged, failed: [{ path, error }] }.
+   */
+  async moveItems(paths, newStatus) {
+    const result = { moved: [], unchanged: [], failed: [] };
+    for (const path of paths) {
+      try {
+        if (await this._moveOne(path, newStatus)) result.moved.push(path);
+        else result.unchanged.push(path);
+      } catch (error) {
+        result.failed.push({ path, error });
+      }
+    }
+    if (result.moved.length) this.emit();
+    return result;
+  }
+
+  async _moveOne(path, newStatus) {
     const record = this.model.items.get(path);
     if (!record) return false;
     if ((record.meta && record.meta.status) === newStatus) return false;
@@ -429,7 +495,6 @@ class Store {
     validateItem(record, this.model.workflow);
     record.errors = [...new Set(record.errors)];
     bump(record);
-    this.emit();
     return true;
   }
 

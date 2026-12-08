@@ -195,3 +195,68 @@ describe('store: moving an item out of an unknown status', () => {
     assert.deepEqual(rec.errors, ['Status "Nowhere" is not a configured workflow column.']);
   });
 });
+
+describe('store: multi-selection and batch moves', () => {
+  const { parseItem } = WS;
+  const raw = (id, status) => `---\nid: ${id}\ntype: STORY\ntitle: ${id}\nstatus: ${status}\n` +
+    'created: 2026-12-08\nupdated: 2026-12-08\nspec_version: 1.0\n---\nBody\n';
+
+  function setup() {
+    const recs = ['STORY-000001', 'STORY-000002', 'STORY-000003'].map((id) =>
+      parseItem(`items/${id}.md`, raw(id, 'Backlog')));
+    const store = storeWith(recs);
+    const written = {};
+    store.state.fs = { writeFile: async (p, text) => { written[p] = text; } };
+    let emits = 0;
+    store.subscribe(() => emits++);
+    return { store, recs, written, emits: () => emits };
+  }
+
+  it('toggles and adds picks without duplicates', () => {
+    const { store, recs } = setup();
+    store.togglePick(recs[0].path);
+    store.addPicks([recs[0].path, recs[1].path]);
+    assert.deepEqual(store.state.picked, [recs[0].path, recs[1].path]);
+    store.togglePick(recs[0].path);
+    assert.deepEqual(store.state.picked, [recs[1].path]);
+    store.clearPicks();
+    assert.deepEqual(store.state.picked, []);
+  });
+
+  it('drops picks a filter hides or a reload removes', () => {
+    const { store, recs } = setup();
+    store.addPicks(recs.map((r) => r.path));
+    store.setFilter('text', 'STORY-000002');
+    assert.deepEqual(store.state.picked, [recs[1].path]);
+    store.set({ model: null });
+    assert.deepEqual(store.state.picked, []);
+  });
+
+  it('moves every card with a status-line patch and renders once', async () => {
+    const { store, recs, written, emits } = setup();
+    const before = emits();
+    const result = await store.moveItems(recs.map((r) => r.path), 'Done');
+    assert.deepEqual(result.moved, recs.map((r) => r.path));
+    assert.equal(emits() - before, 1);
+    for (const r of recs) {
+      assert.equal(written[r.path], raw(r.meta.id, 'Done'));
+      assert.equal(r.meta.status, 'Done');
+    }
+  });
+
+  it('keeps going past a card that fails, and reports cards already there', async () => {
+    const { store, recs, written } = setup();
+    await store.moveItem(recs[2].path, 'Done');
+    store.state.fs.writeFile = async (p, text) => {
+      if (p === recs[0].path) throw new Error('disk full');
+      written[p] = text;
+    };
+    const result = await store.moveItems(recs.map((r) => r.path), 'Done');
+    assert.deepEqual(result.moved, [recs[1].path]);
+    assert.deepEqual(result.unchanged, [recs[2].path]);
+    assert.equal(result.failed.length, 1);
+    assert.equal(result.failed[0].path, recs[0].path);
+    assert.match(result.failed[0].error.message, /disk full/);
+    assert.equal(recs[0].meta.status, 'Backlog'); // the failed card is untouched in memory
+  });
+});
