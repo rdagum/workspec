@@ -343,7 +343,12 @@ line-ending conversion for them.
 ## What you can do
 
 - **Board** — Kanban columns from `config/workflow.yaml`; cards show id, title,
-  type, priority, assignee and labels.
+  type, priority, assignee and labels. An item whose `status` matches no
+  configured column (a typo such as `In Review` for `Review`) is not dropped: it
+  appears in a **⚠ Unknown status** column at the left of the board, and the
+  sidebar names each unrecognised status and how many items carry it. Drag the
+  card onto a real column (or open it and pick a status) to fix it; as with any
+  drag, only its `status:` line is rewritten.
 - **Drag & drop** — move a card to another column. Only the `status:` line in
   that one file is rewritten — nothing else is touched.
 - **Editor** — click a card for a split view: structured metadata form (with a

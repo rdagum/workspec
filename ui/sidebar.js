@@ -5,7 +5,7 @@
 (function (WS) {
 'use strict';
 
-const { el, clear, NO_EPIC } = WS;
+const { el, clear, NO_EPIC, buildColumns } = WS;
 const { runsOf, formatUsd, formatTokens, USAGE_PERIODS } = WS;
 
 // Which collapsible sections the viewer has closed, persisted across reloads.
@@ -59,6 +59,30 @@ class SidebarView {
     return details;
   }
 
+  /**
+   * Warning listing the statuses that match no column in config/workflow.yaml,
+   * with how many items carry each; null when every item fits a column.
+   */
+  _unknownStatusNotice() {
+    const store = this.store;
+    const { orphans } = buildColumns(store.model, store.allItems());
+    if (!orphans.length) return null;
+    const counts = new Map();
+    for (const r of orphans) {
+      const s = r.meta && r.meta.status;
+      const key = s === undefined || s === null || s === '' ? '(none)' : `"${s}"`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const list = [...counts].map(([s, n]) => `${s} (${n})`).join(', ');
+    const n = orphans.length;
+    return el('div', {
+      class: 'sidebar-section unknown-status-notice',
+      role: 'status',
+      text: `⚠ ${n} item${n === 1 ? ' has a status' : 's have statuses'} that match${n === 1 ? 'es' : ''} no workflow column: ${list}. ` +
+        `${n === 1 ? 'It is' : 'They are'} shown in the "Unknown status" column.`,
+    });
+  }
+
   render() {
     const store = this.store;
     clear(this.root);
@@ -71,6 +95,11 @@ class SidebarView {
     const f = store.state.filters;
     const total = store.allItems().length;
     const shown = store.filteredItems().length;
+
+    // Items whose status matches no workflow column (counted over every item,
+    // not just the filtered ones, so a filter cannot hide the problem).
+    const unknown = this._unknownStatusNotice();
+    if (unknown) this.root.append(unknown);
 
     // Create
     this.root.append(

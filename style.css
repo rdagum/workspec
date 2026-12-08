@@ -208,6 +208,10 @@ button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid t
   border: 1px solid var(--border-2); border-radius: 6px; padding: 7px 9px;
 }
 .filter-select { margin-bottom: 7px; }
+.unknown-status-notice {
+  color: var(--warn); border: 1px solid var(--warn); border-radius: var(--radius);
+  padding: 8px 10px; font-size: 12px; line-height: 1.4;
+}
 .filter-count { color: var(--text-faint); font-size: 12px; margin-top: 4px; }
 .sort-dir { font-size: 12px; padding: 4px 0; }
 .sort-dir:disabled { opacity: 0.4; cursor: default; text-decoration: none; }

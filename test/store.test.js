@@ -153,3 +153,45 @@ describe('store: saveItem honours the round-trip guard (record.lossy)', () => {
     assert.deepEqual(written, {});
   });
 });
+
+describe('store: moving an item out of an unknown status', () => {
+  const { parseItem, validateItem, isMovable } = WS;
+  const RAW = '---\nid: STORY-000186\ntype: STORY\ntitle: Misfiled\nstatus: In Review\n' +
+    'created: 2026-12-04\nupdated: 2026-12-08\nspec_version: 1.0\n---\nBody\n';
+
+  function setup(raw) {
+    const rec = parseItem('items/STORY-000186.md', raw);
+    const store = storeWith([rec]);
+    validateItem(rec, store.model.workflow); // as loadRepository does, once columns are known
+    rec.errors = [...new Set(rec.errors)];
+    const written = {};
+    store.state.fs = { writeFile: async (p, text) => { written[p] = text; } };
+    return { store, rec, written };
+  }
+
+  it('lets a card whose only error is its status be dragged', () => {
+    const { rec } = setup(RAW);
+    assert.deepEqual(rec.errors, ['Status "In Review" is not a configured workflow column.']);
+    assert.equal(isMovable(rec), true);
+  });
+
+  it('keeps a card with any other error fixed in place', () => {
+    const { rec } = setup(RAW.replace('id: STORY-000186', 'id: STORY-000187'));
+    assert.equal(rec.errors.length, 2);
+    assert.equal(isMovable(rec), false);
+  });
+
+  it('rewrites only the status line and clears the error on drop', async () => {
+    const { store, rec, written } = setup(RAW);
+    assert.equal(await store.moveItem(rec.path, 'Done'), true);
+    assert.equal(written[rec.path], RAW.replace('status: In Review', 'status: Done'));
+    assert.deepEqual(rec.errors, []);
+    assert.equal(store.columns().orphans.length, 0);
+  });
+
+  it('still reports a status error when the target is not a column either', async () => {
+    const { store, rec } = setup(RAW);
+    await store.moveItem(rec.path, 'Nowhere');
+    assert.deepEqual(rec.errors, ['Status "Nowhere" is not a configured workflow column.']);
+  });
+});

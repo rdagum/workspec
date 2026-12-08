@@ -5,6 +5,7 @@
 (function (WS) {
 'use strict';
 
+const { isMovable } = WS;
 const { el, clear, renderRecentList, itemUsage, formatUsd, formatTokens, usageSummaryLines } = WS;
 
 const TYPE_CLASS = {
@@ -40,7 +41,10 @@ class BoardView {
 
     const { columns, orphans } = store.columns();
     const cols = [...columns];
-    if (orphans.length) cols.push({ name: '⚠ Unknown status', items: orphans, orphan: true });
+    // First, not last: with several workflow columns the board scrolls
+    // sideways, and a trailing column is off-screen, so cards whose status
+    // matches no column looked missing rather than misfiled.
+    if (orphans.length) cols.unshift({ name: '⚠ Unknown status', items: orphans, orphan: true });
 
     for (const col of cols) {
       this.root.append(this._renderColumn(col));
@@ -117,7 +121,10 @@ class BoardView {
     // Set the IDL property (not the attribute): `draggable` is an enumerated
     // attribute, so `draggable=""` would map to "auto" and an <article> would
     // not be draggable. Assigning the property reliably enables HTML5 drag.
-    card.draggable = !hasErrors;
+    // A card whose only error is an unknown status can still be dragged:
+    // dropping it on a real column is how that error gets fixed.
+    const movable = isMovable(record);
+    card.draggable = movable;
 
     card.addEventListener('click', () => this.onOpenItem(record.path));
     card.addEventListener('keydown', (e) => {
@@ -126,7 +133,7 @@ class BoardView {
         this.onOpenItem(record.path);
       }
     });
-    if (!hasErrors) {
+    if (movable) {
       card.addEventListener('dragstart', (e) => {
         e.dataTransfer.setData('text/plain', record.path);
         e.dataTransfer.effectAllowed = 'move';

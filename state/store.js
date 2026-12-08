@@ -18,7 +18,7 @@
 
 const { buildColumns, distinctValues, sortItems, PRIORITY_RANK } = WS;
 const { isEpic, epicIndex, epicProgress, doneColumn, idList } = WS;
-const { serializeItem, changeStatus, validateItem, parseItem } = WS;
+const { serializeItem, changeStatus, validateItem, parseItem, isStatusError } = WS;
 const { splitDocument, replaceFrontMatter } = WS;
 const { summarize, periodRange } = WS;
 const { knownIds, lowestFreeBlock, appendBlockEntry, setLocalKeys, REGISTRY_PATH, LOCAL_PATH } = WS;
@@ -423,6 +423,9 @@ class Store {
     await this.state.fs.writeFile(path, text);
     record.raw = text;
     record.meta = { ...record.meta, status: newStatus };
+    // validateItem only adds errors: drop the old status's "not a configured
+    // column" error first, or a card dragged out of Unknown status keeps it.
+    record.errors = record.errors.filter((e) => !isStatusError(e));
     validateItem(record, this.model.workflow);
     record.errors = [...new Set(record.errors)];
     bump(record);

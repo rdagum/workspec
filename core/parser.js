@@ -143,9 +143,28 @@ function validateItem(record, workflowStatuses = null) {
     record.errors.push(`Filename "${record.fileName}" does not match ID "${meta.id}" (expected ${meta.id}.md).`);
   }
   if (workflowStatuses && meta.status && !workflowStatuses.includes(meta.status)) {
-    record.errors.push(`Status "${meta.status}" is not a configured workflow column.`);
+    record.errors.push(statusError(meta.status));
   }
   return record;
+}
+
+const STATUS_ERROR_SUFFIX = '" is not a configured workflow column.';
+
+function statusError(status) {
+  return `Status "${status}${STATUS_ERROR_SUFFIX}`;
+}
+
+/** True for the error validateItem raises when `status` matches no column. */
+function isStatusError(message) {
+  return String(message).startsWith('Status "') && String(message).endsWith(STATUS_ERROR_SUFFIX);
+}
+
+/**
+ * Whether a card can be dragged to another column: it has no errors, or its
+ * only problem is a status that matches no column, which the drop itself fixes.
+ */
+function isMovable(record) {
+  return !record.parseFailed && (record.errors || []).every(isStatusError);
 }
 
 /**
@@ -189,5 +208,6 @@ function changeStatus(record, newStatus) {
 Object.assign(WS, {
   REQUIRED_FIELDS, CANONICAL_ORDER,
   parseItem, validateItem, parseConfig, serializeItem, changeStatus, hasConflictMarkers,
+  statusError, isStatusError, isMovable,
 });
 })(window.WS = window.WS || {});
